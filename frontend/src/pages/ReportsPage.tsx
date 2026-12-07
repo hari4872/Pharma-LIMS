@@ -501,7 +501,7 @@ export default function ReportsPage() {
                         {downloading ? '⏳ Generating Excel…' : `⬇ Download Excel`}
                       </button>
                       {/* PDF print for EM reports */}
-                      {(selected === 'em-sampling-report' || selected === 'em-job-status' || selected === 'em-sampling-matrix') && (
+                      {(selected === 'em-sampling-report' || selected === 'em-job-status') && (
                         <button
                           onClick={() => {
                             const printWin = window.open('', '_blank')

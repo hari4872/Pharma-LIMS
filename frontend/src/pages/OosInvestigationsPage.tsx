@@ -514,13 +514,13 @@ export default function OosInvestigationsPage() {
               <div style={{ color: '#6b7280', fontSize: 12, marginTop: 4 }}>Status: {emLinkResult.status}</div>
             </div>
           )}
-          <DrawerFooter>
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 24, paddingTop: 16, borderTop: '1px solid #e5e7eb' }}>
             <button onClick={() => setShowLinkEm(null)} style={{ padding: '9px 20px', borderRadius: 8, border: '1px solid #d1d5db', background: '#fff', cursor: 'pointer', fontWeight: 600, fontSize: 13 }}>Cancel</button>
             <button onClick={saveEmLink} disabled={!emLinkResult || emLinkSaving}
               style={{ padding: '9px 20px', borderRadius: 8, background: emLinkResult ? '#065f46' : '#9ca3af', color: '#fff', border: 'none', cursor: emLinkResult ? 'pointer' : 'not-allowed', fontWeight: 700, fontSize: 13 }}>
               {emLinkSaving ? 'Linking…' : '🧪 Link EM Sample'}
             </button>
-          </DrawerFooter>
+          </div>
         </Drawer>
       )}
 
