@@ -8,7 +8,7 @@ public class SpecLimit
     public int ParameterId { get; set; }
     public TestMethodParameter Parameter { get; set; } = default!;
     public int? MaterialId { get; set; }
-    public Material? Material { get; set; };
+    public Material? Material { get; set; }
     public SpecStage Stage { get; set; }
     public decimal? MinValue { get; set; }
     public decimal? MaxValue { get; set; }
