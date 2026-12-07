@@ -181,42 +181,71 @@ function MatrixPreview({ data }: { data: MatrixData }) {
                   {formatDate(d)}
                 </th>
               ))}
+              <th style={{ padding: '8px 8px', textAlign: 'center', fontWeight: 700, color: '#065f46', borderBottom: '2px solid #e5e7eb', minWidth: 72, whiteSpace: 'nowrap', borderLeft: '1px solid #e5e7eb' }}>
+                Compliance
+              </th>
             </tr>
           </thead>
           <tbody>
-            {data.rows.map((row, i) => (
-              <tr key={row.checkpointCode} style={{ background: i % 2 === 0 ? '#fff' : '#fafafa', borderBottom: '1px solid #f1f5f9' }}>
-                <td style={{ padding: '7px 12px', fontWeight: 600, color: '#065f46', position: 'sticky', left: 0, background: i % 2 === 0 ? '#fff' : '#fafafa', borderRight: '1px solid #f1f5f9', zIndex: 1 }}>
-                  {row.systemName}
-                </td>
-                <td style={{ padding: '7px 10px', fontFamily: 'monospace', fontSize: 11, color: '#374151', whiteSpace: 'nowrap' }}>
-                  {row.checkpointCode}
-                </td>
-                {row.cells.map(cell => {
-                  const c = CELL_COLORS[cell.status] ?? CELL_COLORS.upcoming
-                  return (
-                    <td key={cell.date} style={{ padding: '4px 4px', textAlign: 'center' }}>
+            {data.rows.map((row, i) => {
+              const doneCells   = row.cells.filter(c => c.status === 'done').length
+              const missedCells = row.cells.filter(c => c.status === 'missed').length
+              const total       = doneCells + missedCells
+              const compliance  = total > 0 ? Math.round((doneCells / total) * 100) : null
+              const compColor   = compliance === null ? '#9ca3af' : compliance >= 90 ? '#065f46' : compliance >= 70 ? '#b45309' : '#991b1b'
+              const compBg      = compliance === null ? '#f3f4f6' : compliance >= 90 ? '#d1fae5' : compliance >= 70 ? '#fef3c7' : '#fee2e2'
+              return (
+                <tr key={row.checkpointCode} style={{ background: i % 2 === 0 ? '#fff' : '#fafafa', borderBottom: '1px solid #f1f5f9' }}>
+                  <td style={{ padding: '7px 12px', fontWeight: 600, color: '#065f46', position: 'sticky', left: 0, background: i % 2 === 0 ? '#fff' : '#fafafa', borderRight: '1px solid #f1f5f9', zIndex: 1 }}>
+                    {row.systemName}
+                  </td>
+                  <td style={{ padding: '7px 10px', fontFamily: 'monospace', fontSize: 11, color: '#374151', whiteSpace: 'nowrap' }}>
+                    {row.checkpointCode}
+                  </td>
+                  {row.cells.map(cell => {
+                    const c = CELL_COLORS[cell.status] ?? CELL_COLORS.upcoming
+                    return (
+                      <td key={cell.date} style={{ padding: '4px 4px', textAlign: 'center' }}>
+                        <span style={{
+                          display: 'inline-block', padding: '3px 6px', borderRadius: 5,
+                          background: c.bg, color: c.color, border: `1px solid ${c.border}`,
+                          fontWeight: 600, whiteSpace: 'nowrap', minWidth: 52,
+                        }}>
+                          {cell.status === 'done'
+                            ? (cell.samples.length > 0 && cell.samples[0] !== 'Done' ? cell.samples.join(', ') : '✓')
+                            : cell.status === 'missed' ? 'Missed'
+                            : cell.status === 'today' ? 'Due'
+                            : '—'}
+                        </span>
+                      </td>
+                    )
+                  })}
+                  {/* Compliance % column */}
+                  <td style={{ padding: '6px 8px', textAlign: 'center', borderLeft: '1px solid #f1f5f9' }}>
+                    {compliance !== null ? (
                       <span style={{
-                        display: 'inline-block', padding: '3px 6px', borderRadius: 5,
-                        background: c.bg, color: c.color, border: `1px solid ${c.border}`,
-                        fontWeight: 600, whiteSpace: 'nowrap', minWidth: 52,
+                        display: 'inline-block', padding: '3px 8px', borderRadius: 20,
+                        background: compBg, color: compColor,
+                        fontSize: 11, fontWeight: 800, whiteSpace: 'nowrap',
                       }}>
-                        {cell.status === 'done'
-                          ? (cell.samples.length > 0 && cell.samples[0] !== 'Done' ? cell.samples.join(', ') : '✓')
-                          : cell.status === 'missed' ? 'Missed'
-                          : cell.status === 'today' ? 'Due'
-                          : '—'}
+                        {compliance}%
                       </span>
-                    </td>
-                  )
-                })}
-              </tr>
-            ))}
+                    ) : <span style={{ color: '#d1d5db', fontSize: 11 }}>—</span>}
+                  </td>
+                </tr>
+              )
+            })}
           </tbody>
         </table>
       </div>
       <p style={{ margin: '6px 0 0', fontSize: 11, color: '#9ca3af' }}>
         {data.rows.length} checkpoint{data.rows.length !== 1 ? 's' : ''} · {data.dates.length} day{data.dates.length !== 1 ? 's' : ''}
+        {(() => {
+          const allDone   = data.rows.reduce((a, r) => a + r.cells.filter(c => c.status === 'done').length, 0)
+          const allMissed = data.rows.reduce((a, r) => a + r.cells.filter(c => c.status === 'missed').length, 0)
+          const tot = allDone + allMissed
+          return tot > 0 ? ` · Overall compliance: ${Math.round((allDone / tot) * 100)}% (${allDone}/${tot})` : ''
+        })()}
       </p>
     </div>
   )
@@ -461,15 +490,55 @@ export default function ReportsPage() {
                       📥 Output: Excel (.xlsx) — formatted with teal header row, auto-fitted columns, header/footer with date stamp
                     </div>
                     {dlError && <div style={{ marginBottom: 12, padding: '8px 12px', background: '#fee2e2', borderRadius: 6, fontSize: 12, color: '#991b1b' }}>{dlError}</div>}
-                    <button onClick={download} disabled={downloading} style={{
-                      width: '100%', padding: '11px 0',
-                      background: downloading ? '#9ca3af' : report.color,
-                      color: '#fff', border: 'none', borderRadius: 9,
-                      cursor: downloading ? 'not-allowed' : 'pointer',
-                      fontWeight: 700, fontSize: 14, fontFamily: 'inherit',
-                    }}>
-                      {downloading ? '⏳ Generating Excel…' : `⬇ Download ${report.title} Excel`}
-                    </button>
+                    <div style={{ display: 'flex', gap: 8 }}>
+                      <button onClick={download} disabled={downloading} style={{
+                        flex: 1, padding: '11px 0',
+                        background: downloading ? '#9ca3af' : report.color,
+                        color: '#fff', border: 'none', borderRadius: 9,
+                        cursor: downloading ? 'not-allowed' : 'pointer',
+                        fontWeight: 700, fontSize: 14, fontFamily: 'inherit',
+                      }}>
+                        {downloading ? '⏳ Generating Excel…' : `⬇ Download Excel`}
+                      </button>
+                      {/* PDF print for EM reports */}
+                      {(selected === 'em-sampling-report' || selected === 'em-job-status' || selected === 'em-sampling-matrix') && (
+                        <button
+                          onClick={() => {
+                            const printWin = window.open('', '_blank')
+                            if (!printWin) return
+                            printWin.document.write(`
+                              <html><head><title>${report.title} — PDF</title>
+                              <style>
+                                body { font-family: Arial, sans-serif; font-size: 12px; margin: 20mm; color: #0f172a; }
+                                h1 { font-size: 16px; color: #065f46; margin-bottom: 4px; }
+                                p { margin: 2px 0; color: #6b7280; font-size: 11px; }
+                                table { width: 100%; border-collapse: collapse; margin-top: 16px; }
+                                th { background: #065f46; color: #fff; padding: 6px 10px; text-align: left; font-size: 11px; }
+                                td { padding: 5px 10px; border-bottom: 1px solid #e5e7eb; font-size: 11px; }
+                                tr:nth-child(even) { background: #f8fafc; }
+                                .footer { margin-top: 20px; font-size: 10px; color: #9ca3af; border-top: 1px solid #e5e7eb; padding-top: 8px; }
+                                @page { margin: 15mm; }
+                              </style></head>
+                              <body>
+                                <h1>${report.title}</h1>
+                                <p>Generated: ${new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })}</p>
+                                ${from || to ? `<p>Period: ${from || '—'} to ${to || '—'}</p>` : ''}
+                                <p style="color:#dc2626; font-weight:bold; margin-top:8px;">Note: Download Excel first, then open and print from Excel for full data. This PDF shows a summary view only.</p>
+                                <div class="footer">LIMS — Confidential · ${report.title} · Printed ${new Date().toISOString()}</div>
+                              </body></html>`)
+                            printWin.document.close()
+                            printWin.focus()
+                            printWin.print()
+                          }}
+                          style={{
+                            padding: '11px 16px', borderRadius: 9, border: '1.5px solid #065f46',
+                            background: '#ecfdf5', color: '#065f46',
+                            fontWeight: 700, fontSize: 13, cursor: 'pointer', fontFamily: 'inherit',
+                          }}>
+                          🖨 PDF
+                        </button>
+                      )}
+                    </div>
                   </>
                 )}
               </>

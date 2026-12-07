@@ -1,4 +1,4 @@
-﻿import { useEffect, useState, useMemo } from 'react'
+﻿import { useEffect, useState, useMemo, useRef } from 'react'
 import { useSelector } from 'react-redux'
 import type { RootState } from '@/store'
 import api from '@/api/client'
@@ -6,6 +6,7 @@ import { getErrorMessage } from '@/utils/errors'
 import { inp, Field } from './master-data/LaboratoriesPage'
 import { Drawer, DrawerFooter } from '@/components/Drawer'
 import { toast } from '@/components/Toast'
+import Barcode from 'react-barcode'
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 interface CheckpointParam {
@@ -63,6 +64,28 @@ interface Checkpoint {
   scheduledDate:           string | null
   executedSlotRowIds:      Record<string, number>   // slotLabel → rowId (latest execution)
   executedSlotQaStatus:    Record<string, string>   // slotLabel → "Pending"|"Approved"|"Rejected"
+}
+
+interface EmSampleDto {
+  emSampleId:        number
+  sampleNumber:      string
+  checkpointId:      number
+  checkpointCode:    string
+  systemName:        string | null
+  location:          string | null
+  slotLabel:         string
+  samplingDate:      string
+  status:            string
+  collectedAt:       string | null
+  collectedBy:       string | null
+  receivedAt:        string | null
+  assignedAnalyst:   string | null
+  resultStatus:      string | null
+  investigationStatus: string | null
+  investigationNotes:  string | null
+  expiresAt:         string
+  createdAt:         string
+  createdBy:         string
 }
 
 // ── Date helpers ──────────────────────────────────────────────────────────────
@@ -153,6 +176,22 @@ export default function CheckpointExecutionPage() {
   const [reviewSaving, setReviewSaving]     = useState(false)
   const [reviewError, setReviewError]       = useState('')
   const isReviewer = role === 'Admin' || role === 'QA'
+
+  // Generate EM Samples state
+  const [generating, setGenerating]           = useState(false)
+  const [generatedSamples, setGeneratedSamples] = useState<EmSampleDto[]>([])
+  const [showBarcodeModal, setShowBarcodeModal] = useState(false)
+
+  // EM Samples panel state
+  const [showEmPanel, setShowEmPanel]         = useState(false)
+  const [emSamples, setEmSamples]             = useState<EmSampleDto[]>([])
+  const [emSamplesLoading, setEmSamplesLoading] = useState(false)
+  const [emStatusSaving, setEmStatusSaving]   = useState<number | null>(null)
+
+  // Re-sample state
+  const [resampleLoading, setResampleLoading] = useState<string | null>(null)
+
+  const printRef = useRef<HTMLDivElement>(null)
 
   const weekDays = useMemo(() => getWeekDays(viewDate), [viewDate])
 
@@ -260,6 +299,98 @@ export default function CheckpointExecutionPage() {
     } finally { setReviewSaving(false) }
   }
 
+  // Generate EM Samples for selected date
+  async function handleGenerate() {
+    setGenerating(true)
+    try {
+      const r = await api.post(`/em-samples/generate?date=${viewDate}`)
+      const count = r.data.created ?? 0
+      if (count === 0) {
+        toast(`No new EM samples to generate for ${viewDate} — all already exist or no checkpoints due`, 'error')
+      } else {
+        toast(`${count} EM sample(s) generated for ${viewDate} ✓`, 'success')
+        const sr = await api.get(`/em-samples?from=${viewDate}&to=${viewDate}`)
+        setGeneratedSamples(sr.data)
+        setShowBarcodeModal(true)
+        load()
+      }
+    } catch (err) {
+      toast(getErrorMessage(err, 'Generate failed'), 'error')
+    } finally {
+      setGenerating(false)
+    }
+  }
+
+  // Load EM samples for the panel
+  async function loadEmSamples() {
+    setEmSamplesLoading(true)
+    try {
+      const r = await api.get(`/em-samples?from=${viewDate}&to=${viewDate}`)
+      setEmSamples(r.data)
+    } catch { toast('Failed to load EM samples', 'error') }
+    finally { setEmSamplesLoading(false) }
+  }
+
+  async function openEmPanel() {
+    setShowEmPanel(true)
+    await loadEmSamples()
+  }
+
+  // Status transition: Scheduled → Collected → ReceivedByLab → ResultsApproved
+  async function handleEmStatusTransition(sample: EmSampleDto) {
+    setEmStatusSaving(sample.emSampleId)
+    try {
+      if (sample.status === 'Scheduled') {
+        await api.patch(`/em-samples/${sample.emSampleId}/collect`)
+        toast(`${sample.sampleNumber} → Collected ✓`, 'success')
+      } else if (sample.status === 'Collected') {
+        await api.patch(`/em-samples/${sample.emSampleId}/receive`, {})
+        toast(`${sample.sampleNumber} → Received by Lab ✓`, 'success')
+      }
+      await loadEmSamples()
+    } catch (err) {
+      toast(getErrorMessage(err, 'Status update failed'), 'error')
+    } finally {
+      setEmStatusSaving(null)
+    }
+  }
+
+  // Print barcode labels
+  function handlePrintBarcodes() {
+    const printContents = printRef.current?.innerHTML
+    if (!printContents) return
+    const w = window.open('', '_blank')
+    if (!w) return
+    w.document.write(`
+      <html><head><title>EM Sample Labels</title>
+      <style>
+        body { font-family: monospace; margin: 0; }
+        .label { display: inline-block; border: 1px solid #ccc; padding: 8px 12px; margin: 6px; vertical-align: top; text-align: center; page-break-inside: avoid; }
+        .label-code { font-size: 11px; font-weight: bold; margin-bottom: 2px; }
+        .label-loc  { font-size: 10px; color: #555; }
+        .label-exp  { font-size: 9px; color: #c00; margin-top: 2px; }
+        @media print { body { margin: 10mm; } }
+      </style></head><body>${printContents}</body></html>`)
+    w.document.close()
+    w.focus()
+    w.print()
+  }
+
+  // Re-sample: generate a new EM sample for a specific checkpoint on a specific date
+  async function handleResample(cp: Checkpoint) {
+    setResampleLoading(cp.checkpointCode)
+    try {
+      const r = await api.post(`/em-samples/generate?date=${viewDate}`)
+      const count = r.data.created ?? 0
+      toast(count > 0 ? `New EM sample queued for ${cp.checkpointCode} ✓` : 'Sample already exists for this date', count > 0 ? 'success' : 'error')
+      load()
+    } catch (err) {
+      toast(getErrorMessage(err, 'Re-sample failed'), 'error')
+    } finally {
+      setResampleLoading(null)
+    }
+  }
+
   // Summary stats
   const totalSlots   = filtered.reduce((acc, c) => acc + parseSlots(c.timeSlots).length, 0)
   const doneSlots    = filtered.reduce((acc, c) => acc + c.executedTodaySlots.length, 0)
@@ -343,7 +474,20 @@ export default function CheckpointExecutionPage() {
         </div>
       </div>
 
-      {/* Category tabs + Stats */}
+      {/* Overdue / due-today alert banner */}
+      {viewDate === todayStr && overdueCount > 0 && (
+        <div style={{
+          background: '#fff7ed', border: '1px solid #fdba74', borderRadius: 10,
+          padding: '10px 16px', marginBottom: 14, display: 'flex', alignItems: 'center', gap: 10, fontSize: 13,
+        }}>
+          <span style={{ fontSize: 18 }}>⚠️</span>
+          <span style={{ color: '#9a3412', fontWeight: 700 }}>
+            {overdueCount} overdue slot{overdueCount !== 1 ? 's' : ''} — collect samples and record readings now
+          </span>
+        </div>
+      )}
+
+      {/* Category tabs + Stats + Action buttons */}
       <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 16, flexWrap: 'wrap' }}>
         <div style={{ display: 'flex', gap: 2, background: '#f1f5f9', borderRadius: 10, padding: 3 }}>
           {([['all', 'All'], ['em', 'Environmental (EM)'], ['batch', 'Batch Parameters']] as const).map(([val, label]) => (
@@ -359,6 +503,33 @@ export default function CheckpointExecutionPage() {
               {label}
             </button>
           ))}
+        </div>
+
+        {/* EM action buttons */}
+        <div style={{ display: 'flex', gap: 8 }}>
+          <button
+            onClick={handleGenerate}
+            disabled={generating}
+            title={`Generate EM samples for ${viewDate}`}
+            style={{
+              padding: '7px 14px', borderRadius: 8, border: '1.5px solid #059669',
+              background: generating ? '#d1fae5' : '#ecfdf5', color: '#065f46',
+              fontSize: 12, fontWeight: 700, cursor: generating ? 'not-allowed' : 'pointer',
+              display: 'flex', alignItems: 'center', gap: 5,
+            }}>
+            {generating ? '⏳' : '⚗️'} {generating ? 'Generating…' : 'Generate Samples'}
+          </button>
+          <button
+            onClick={openEmPanel}
+            title="View EM sample statuses and transitions"
+            style={{
+              padding: '7px 14px', borderRadius: 8, border: '1.5px solid #0284c7',
+              background: '#f0f9ff', color: '#0369a1',
+              fontSize: 12, fontWeight: 700, cursor: 'pointer',
+              display: 'flex', alignItems: 'center', gap: 5,
+            }}>
+            🧪 EM Samples
+          </button>
         </div>
 
         <div style={{ display: 'flex', gap: 8, marginLeft: 'auto' }}>
@@ -500,7 +671,7 @@ export default function CheckpointExecutionPage() {
                     })}
 
 
-                    {/* Progress */}
+                    {/* Progress + re-sample */}
                     <td style={{ padding: '10px 10px', textAlign: 'center' }}>
                       <span style={{
                         fontSize: 13, fontWeight: 800,
@@ -520,6 +691,23 @@ export default function CheckpointExecutionPage() {
                             transition: 'width 0.3s',
                           }} />
                         </div>
+                      )}
+                      {/* Re-sample button for EM ActionExceeded (Admin/QA only) */}
+                      {cp.category === 'Environmental' && isReviewer &&
+                        Object.values(cp.executedSlotBreaches).includes('action') && (
+                        <button
+                          onClick={() => handleResample(cp)}
+                          disabled={resampleLoading === cp.checkpointCode}
+                          title="Generate a new re-sample for this checkpoint"
+                          style={{
+                            marginTop: 6, padding: '3px 8px', borderRadius: 6,
+                            border: '1px solid #fca5a5', background: '#fef2f2',
+                            color: '#991b1b', fontSize: 10, fontWeight: 700,
+                            cursor: resampleLoading === cp.checkpointCode ? 'not-allowed' : 'pointer',
+                            display: 'block', width: '100%',
+                          }}>
+                          {resampleLoading === cp.checkpointCode ? '⏳' : '↺ Re-sample'}
+                        </button>
                       )}
                     </td>
                   </tr>
@@ -653,6 +841,182 @@ export default function CheckpointExecutionPage() {
               {reviewSaving ? 'Saving…' : '✓ Approve'}
             </button>
           </div>
+        </Drawer>
+      )}
+
+      {/* ── Barcode Label Print Modal ─────────────────────────────────────── */}
+      {showBarcodeModal && generatedSamples.length > 0 && (
+        <div style={{
+          position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.5)', zIndex: 1000,
+          display: 'flex', alignItems: 'center', justifyContent: 'center',
+        }}>
+          <div style={{ background: '#fff', borderRadius: 16, padding: 24, maxWidth: 720, width: '95vw', maxHeight: '90vh', overflowY: 'auto', boxShadow: '0 20px 60px rgba(0,0,0,0.3)' }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 16 }}>
+              <div>
+                <h3 style={{ margin: 0, fontSize: 17, fontWeight: 800, color: '#0f172a' }}>EM Sample Labels</h3>
+                <p style={{ margin: '3px 0 0', fontSize: 12, color: '#6b7280' }}>
+                  {generatedSamples.length} label{generatedSamples.length !== 1 ? 's' : ''} — print and attach to sample containers
+                </p>
+              </div>
+              <div style={{ display: 'flex', gap: 8 }}>
+                <button
+                  onClick={handlePrintBarcodes}
+                  style={{ padding: '8px 18px', borderRadius: 8, border: 'none', background: '#0f172a', color: '#fff', fontSize: 13, fontWeight: 700, cursor: 'pointer' }}>
+                  🖨 Print Labels
+                </button>
+                <button
+                  onClick={() => setShowBarcodeModal(false)}
+                  style={{ padding: '8px 14px', borderRadius: 8, border: '1px solid #e5e7eb', background: '#fff', color: '#374151', fontSize: 13, fontWeight: 600, cursor: 'pointer' }}>
+                  Close
+                </button>
+              </div>
+            </div>
+            <div ref={printRef} style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}>
+              {generatedSamples.map(s => (
+                <div key={s.emSampleId} className="label" style={{
+                  border: '1.5px solid #d1d5db', borderRadius: 10, padding: '10px 14px',
+                  textAlign: 'center', minWidth: 200, background: '#fafafa',
+                }}>
+                  <div className="label-code" style={{ fontSize: 11, fontWeight: 800, color: '#0f172a', marginBottom: 4, fontFamily: 'monospace' }}>
+                    {s.sampleNumber}
+                  </div>
+                  <Barcode
+                    value={s.sampleNumber}
+                    width={1.4}
+                    height={40}
+                    fontSize={9}
+                    margin={2}
+                    displayValue={false}
+                  />
+                  <div className="label-loc" style={{ fontSize: 10, color: '#374151', marginTop: 4 }}>
+                    {s.systemName ?? s.checkpointCode}
+                    {s.location ? ` · ${s.location}` : ''}
+                  </div>
+                  <div style={{ fontSize: 10, color: '#6b7280', marginTop: 2 }}>
+                    {s.slotLabel} · {s.samplingDate}
+                  </div>
+                  <div className="label-exp" style={{ fontSize: 9, color: '#dc2626', marginTop: 3 }}>
+                    Expires: {new Date(s.expiresAt).toLocaleDateString('en-GB')}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ── EM Samples Panel ──────────────────────────────────────────────── */}
+      {showEmPanel && (
+        <Drawer
+          title={`EM Samples — ${viewDate}`}
+          subtitle="Status transitions: Scheduled → Collected → ReceivedByLab → ResultsApproved"
+          onClose={() => setShowEmPanel(false)}
+          width={560}
+        >
+          {emSamplesLoading ? (
+            <div style={{ textAlign: 'center', padding: '40px 0', color: '#9ca3af' }}>Loading…</div>
+          ) : emSamples.length === 0 ? (
+            <div style={{ textAlign: 'center', padding: '40px 0', color: '#9ca3af' }}>
+              <div style={{ fontSize: 32, marginBottom: 8 }}>🧪</div>
+              <p style={{ margin: 0, fontSize: 13 }}>No EM samples found for {viewDate}.</p>
+              <p style={{ margin: '6px 0 0', fontSize: 12, color: '#9ca3af' }}>Click "Generate Samples" to create them.</p>
+            </div>
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              {/* Summary by status */}
+              {(() => {
+                const counts: Record<string, number> = {}
+                emSamples.forEach(s => { counts[s.status] = (counts[s.status] ?? 0) + 1 })
+                const STATUS_COLOR: Record<string, { bg: string; color: string; border: string }> = {
+                  Scheduled:       { bg: '#eff6ff', color: '#1d4ed8', border: '#93c5fd' },
+                  Collected:       { bg: '#fef9c3', color: '#854d0e', border: '#fde047' },
+                  ReceivedByLab:   { bg: '#fef3c7', color: '#b45309', border: '#fcd34d' },
+                  UnderAnalysis:   { bg: '#ede9fe', color: '#6d28d9', border: '#c4b5fd' },
+                  ResultsApproved: { bg: '#d1fae5', color: '#065f46', border: '#6ee7b7' },
+                  Invalid:         { bg: '#f3f4f6', color: '#6b7280', border: '#d1d5db' },
+                }
+                return (
+                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 8 }}>
+                    {Object.entries(counts).map(([st, cnt]) => {
+                      const c = STATUS_COLOR[st] ?? { bg: '#f3f4f6', color: '#6b7280', border: '#d1d5db' }
+                      return (
+                        <span key={st} style={{ padding: '3px 10px', borderRadius: 20, border: `1px solid ${c.border}`, background: c.bg, color: c.color, fontSize: 11, fontWeight: 700 }}>
+                          {st} ({cnt})
+                        </span>
+                      )
+                    })}
+                  </div>
+                )
+              })()}
+
+              {emSamples.map(s => {
+                const isExpired = new Date(s.expiresAt) < new Date() && s.status === 'Scheduled'
+                const canTransition = s.status === 'Scheduled' || s.status === 'Collected'
+                const nextLabel = s.status === 'Scheduled' ? '→ Mark Collected' : s.status === 'Collected' ? '→ Received by Lab' : null
+                return (
+                  <div key={s.emSampleId} style={{
+                    border: `1.5px solid ${isExpired ? '#fca5a5' : s.status === 'ResultsApproved' ? '#6ee7b7' : '#e5e7eb'}`,
+                    background: isExpired ? '#fef2f2' : s.status === 'ResultsApproved' ? '#f0fdf4' : '#fff',
+                    borderRadius: 10, padding: '12px 14px',
+                  }}>
+                    <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 8 }}>
+                      <div style={{ flex: 1 }}>
+                        <div style={{ fontFamily: 'monospace', fontSize: 13, fontWeight: 800, color: '#0f172a' }}>
+                          {s.sampleNumber}
+                        </div>
+                        <div style={{ fontSize: 11, color: '#6b7280', marginTop: 2 }}>
+                          {s.systemName ?? s.checkpointCode} {s.location ? `· ${s.location}` : ''} · Slot {s.slotLabel}
+                        </div>
+                        {isExpired && (
+                          <div style={{ fontSize: 11, color: '#dc2626', fontWeight: 700, marginTop: 3 }}>
+                            ⚠ Expired {new Date(s.expiresAt).toLocaleDateString('en-GB')} — collection overdue
+                          </div>
+                        )}
+                        {s.resultStatus && (
+                          <div style={{ fontSize: 11, fontWeight: 700, marginTop: 3,
+                            color: s.resultStatus === 'ActionExceeded' ? '#991b1b' : s.resultStatus === 'AlertExceeded' ? '#b45309' : '#065f46',
+                          }}>
+                            Result: {s.resultStatus}
+                            {s.investigationStatus && ` · Investigation: ${s.investigationStatus}`}
+                          </div>
+                        )}
+                      </div>
+                      <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 6 }}>
+                        <span style={{
+                          padding: '2px 10px', borderRadius: 20, fontSize: 11, fontWeight: 700,
+                          background: s.status === 'ResultsApproved' ? '#d1fae5' : s.status === 'Scheduled' ? '#eff6ff' : '#fef9c3',
+                          color: s.status === 'ResultsApproved' ? '#065f46' : s.status === 'Scheduled' ? '#1d4ed8' : '#854d0e',
+                          border: `1px solid ${s.status === 'ResultsApproved' ? '#6ee7b7' : s.status === 'Scheduled' ? '#93c5fd' : '#fde047'}`,
+                        }}>
+                          {s.status}
+                        </span>
+                        {canTransition && nextLabel && (
+                          <button
+                            onClick={() => handleEmStatusTransition(s)}
+                            disabled={emStatusSaving === s.emSampleId}
+                            style={{
+                              padding: '5px 12px', borderRadius: 7, border: 'none',
+                              background: '#0f172a', color: '#fff', fontSize: 11, fontWeight: 700,
+                              cursor: emStatusSaving === s.emSampleId ? 'not-allowed' : 'pointer',
+                              opacity: emStatusSaving === s.emSampleId ? 0.6 : 1,
+                              whiteSpace: 'nowrap',
+                            }}>
+                            {emStatusSaving === s.emSampleId ? '…' : nextLabel}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                    {s.collectedBy && (
+                      <div style={{ fontSize: 10, color: '#9ca3af', marginTop: 6 }}>
+                        Collected by {s.collectedBy}
+                        {s.receivedAt && ` · Received ${new Date(s.receivedAt).toLocaleDateString('en-GB')}`}
+                      </div>
+                    )}
+                  </div>
+                )
+              })}
+            </div>
+          )}
         </Drawer>
       )}
 

@@ -79,6 +79,14 @@ export default function OosInvestigationsPage() {
   const [addSaving, setAddSaving] = useState(false)
   const [addError, setAddError] = useState('')
 
+  // EM Sample link modal
+  const [showLinkEm, setShowLinkEm] = useState<OosItem | null>(null)
+  const [emLinkNumber, setEmLinkNumber] = useState('')
+  const [emLinkSearching, setEmLinkSearching] = useState(false)
+  const [emLinkResult, setEmLinkResult] = useState<{ emSampleId: number; sampleNumber: string; status: string } | null>(null)
+  const [emLinkError, setEmLinkError] = useState('')
+  const [emLinkSaving, setEmLinkSaving] = useState(false)
+
   // Retest modal state
   const [showRetest, setShowRetest] = useState<OosItem | null>(null)
   const [retestForm, setRetestForm] = useState({ notes: '' })
@@ -266,6 +274,31 @@ export default function OosInvestigationsPage() {
     finally { setPostReworkSaving(false) }
   }
 
+  async function searchEmSample() {
+    if (!emLinkNumber.trim()) return
+    setEmLinkSearching(true); setEmLinkResult(null); setEmLinkError('')
+    try {
+      const r = await api.get(`/em-samples?from=&to=`)
+      const samples: Array<{ emSampleId: number; sampleNumber: string; status: string }> = r.data
+      const found = samples.find(s => s.sampleNumber.toLowerCase() === emLinkNumber.trim().toLowerCase())
+      if (!found) { setEmLinkError('No EM sample found with that number'); return }
+      setEmLinkResult(found)
+    } catch { setEmLinkError('Search failed') } finally { setEmLinkSearching(false) }
+  }
+
+  async function saveEmLink() {
+    if (!emLinkResult || !showLinkEm) return
+    setEmLinkSaving(true); setEmLinkError('')
+    try {
+      await api.patch(`/em-samples/${emLinkResult.emSampleId}/investigation`, {
+        investigationStatus: 'LinkedToOOS',
+        investigationNotes: `Linked to OOS Investigation #${String(showLinkEm.investigationId).padStart(5,'0')} (${showLinkEm.sampleNumber} — ${showLinkEm.parameterName})`
+      })
+      toast(`EM sample ${emLinkResult.sampleNumber} linked to this investigation`, 'success')
+      setShowLinkEm(null)
+    } catch (e) { setEmLinkError(getErrorMessage(e)) } finally { setEmLinkSaving(false) }
+  }
+
   async function loadComparison(investigationId: number) {
     setComparisonLoading(true); setComparisonData(null)
     try {
@@ -434,6 +467,16 @@ export default function OosInvestigationsPage() {
               </button>
             )}
             <button
+              onClick={() => { setShowLinkEm(r); setEmLinkNumber(''); setEmLinkResult(null); setEmLinkError('') }}
+              title="Link this OOS investigation to an EM environmental sample"
+              style={{
+                background: '#ecfdf5', border: '1px solid #6ee7b7',
+                color: '#065f46', cursor: 'pointer', fontSize: 12,
+                fontWeight: 600, padding: '4px 10px', borderRadius: 6,
+              }}>
+              🧪 EM
+            </button>
+            <button
               onClick={() => downloadPdf(r)}
               title="Download OOS Investigation Report PDF"
               style={{
@@ -448,6 +491,38 @@ export default function OosInvestigationsPage() {
       ]} />
 
       {detailSampleId !== null && <SampleDetailSheet sampleId={detailSampleId} onClose={() => setDetailSampleId(null)} context="qa" />}
+
+      {showLinkEm && (
+        <Drawer title={`Link EM Sample — OOS #${String(showLinkEm.investigationId).padStart(5,'0')}`} subtitle="Attach an environmental monitoring sample to this OOS investigation for traceability." onClose={() => setShowLinkEm(null)} width={420}>
+          <p style={{ fontSize: 13, color: '#6b7280', marginBottom: 16 }}>
+            Enter the EM sample number to link. This records the EM sample as involved in the investigation.
+          </p>
+          <div style={{ display: 'flex', gap: 8, marginBottom: 16 }}>
+            <input value={emLinkNumber} onChange={e => setEmLinkNumber(e.target.value)}
+              onKeyDown={e => e.key === 'Enter' && searchEmSample()}
+              placeholder="e.g. DW-DW-Z7-01-20261207-001"
+              style={{ flex: 1, border: '1px solid #d1d5db', borderRadius: 7, padding: '8px 12px', fontSize: 13 }} />
+            <button onClick={searchEmSample} disabled={emLinkSearching}
+              style={{ padding: '8px 14px', borderRadius: 7, background: '#065f46', color: '#fff', border: 'none', cursor: 'pointer', fontWeight: 600, fontSize: 13 }}>
+              {emLinkSearching ? '…' : 'Find'}
+            </button>
+          </div>
+          {emLinkError && <div style={{ padding: '8px 12px', background: '#fee2e2', borderRadius: 6, fontSize: 12, color: '#991b1b', marginBottom: 12 }}>{emLinkError}</div>}
+          {emLinkResult && (
+            <div style={{ padding: '10px 14px', background: '#f0fdfa', border: '1px solid #6ee7b7', borderRadius: 8, marginBottom: 16, fontSize: 13 }}>
+              <div style={{ fontWeight: 700, color: '#065f46' }}>✓ Found: {emLinkResult.sampleNumber}</div>
+              <div style={{ color: '#6b7280', fontSize: 12, marginTop: 4 }}>Status: {emLinkResult.status}</div>
+            </div>
+          )}
+          <DrawerFooter>
+            <button onClick={() => setShowLinkEm(null)} style={{ padding: '9px 20px', borderRadius: 8, border: '1px solid #d1d5db', background: '#fff', cursor: 'pointer', fontWeight: 600, fontSize: 13 }}>Cancel</button>
+            <button onClick={saveEmLink} disabled={!emLinkResult || emLinkSaving}
+              style={{ padding: '9px 20px', borderRadius: 8, background: emLinkResult ? '#065f46' : '#9ca3af', color: '#fff', border: 'none', cursor: emLinkResult ? 'pointer' : 'not-allowed', fontWeight: 700, fontSize: 13 }}>
+              {emLinkSaving ? 'Linking…' : '🧪 Link EM Sample'}
+            </button>
+          </DrawerFooter>
+        </Drawer>
+      )}
 
       {showAdd && (
         <Drawer title="Add OOS / OOT Investigation" subtitle="Manually open an investigation for a result not automatically flagged." onClose={() => setShowAdd(false)}>

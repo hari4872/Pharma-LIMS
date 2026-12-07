@@ -761,7 +761,6 @@ export default function CheckpointsPage() {
                   <select
                     style={{ ...inp, margin: 0 }}
                     value={emSystemId ?? ''}
-                    required={category === 'Environmental'}
                     onChange={e => {
                       const id = e.target.value ? Number(e.target.value) : null
                       setEmSystemId(id)
