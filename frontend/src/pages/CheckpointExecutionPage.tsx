@@ -530,6 +530,17 @@ export default function CheckpointExecutionPage() {
             }}>
             🧪 EM Samples
           </button>
+          <button
+            onClick={() => window.print()}
+            title="Print / Save as PDF"
+            style={{
+              padding: '7px 14px', borderRadius: 8, border: '1.5px solid #6b7280',
+              background: '#f9fafb', color: '#374151',
+              fontSize: 12, fontWeight: 700, cursor: 'pointer',
+              display: 'flex', alignItems: 'center', gap: 5,
+            }}>
+            🖨 PDF
+          </button>
         </div>
 
         <div style={{ display: 'flex', gap: 8, marginLeft: 'auto' }}>
@@ -637,7 +648,7 @@ export default function CheckpointExecutionPage() {
                       const cfg   = CELL_CFG[state]
                       const isDone = state === 'done' || state === 'done-alert' || state === 'done-action'
                       const qaStatus = cp.executedSlotQaStatus[slot]
-                      const qaClickable = isReviewer && isDone
+                      const qaClickable = isReviewer && isDone && qaStatus !== 'Approved'
                       const execClickable = cfg.clickable && !isDone
                       const isClickable = qaClickable || execClickable
                       return (
@@ -809,13 +820,27 @@ export default function CheckpointExecutionPage() {
 
           {reviewError && <p style={{ fontSize: 12, color: '#dc2626', margin: '6px 0 0' }}>⚠ {reviewError}</p>}
 
-          <div style={{ display: 'flex', gap: 10, marginTop: 24, paddingTop: 16, borderTop: '1px solid #e5e7eb' }}>
+          <div style={{ display: 'flex', gap: 10, marginTop: 24, paddingTop: 16, borderTop: '1px solid #e5e7eb', flexWrap: 'wrap' }}>
             <button
               type="button"
               onClick={() => setReviewFor(null)}
               style={{ padding: '9px 20px', border: '1px solid #d1d5db', borderRadius: 8, background: '#fff', color: '#374151', fontSize: 13, fontWeight: 600, cursor: 'pointer' }}>
               Cancel
             </button>
+            {reviewFor.cp.executedSlotBreaches?.[reviewFor.slot] === 'action' && (
+              <button
+                type="button"
+                onClick={() => { handleResample(reviewFor.cp); setReviewFor(null) }}
+                disabled={resampleLoading === reviewFor.cp.checkpointCode}
+                title="Generate a new re-sample for this checkpoint"
+                style={{
+                  padding: '9px 14px', borderRadius: 8, border: '1px solid #f97316',
+                  background: '#fff7ed', color: '#c2410c', fontSize: 13, fontWeight: 700,
+                  cursor: resampleLoading === reviewFor.cp.checkpointCode ? 'not-allowed' : 'pointer',
+                }}>
+                ↺ Re-sample
+              </button>
+            )}
             <button
               type="button"
               onClick={e => handleReview(e, 'Rejected')}
