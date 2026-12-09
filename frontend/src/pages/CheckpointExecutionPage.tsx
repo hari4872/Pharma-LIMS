@@ -191,6 +191,11 @@ export default function CheckpointExecutionPage() {
   // Re-sample state
   const [resampleLoading, setResampleLoading] = useState<string | null>(null)
 
+  // Traceability drawer state
+  const [traceFor, setTraceFor]       = useState<Checkpoint | null>(null)
+  const [traceLog, setTraceLog]       = useState<{ slotLabel: string; readings: { parameterId: number; parameterName: string; parameterCode: string; uom: string | null; value: string }[] }[]>([])
+  const [traceLoading, setTraceLoading] = useState(false)
+
   const printRef = useRef<HTMLDivElement>(null)
 
   const weekDays = useMemo(() => getWeekDays(viewDate), [viewDate])
@@ -374,6 +379,20 @@ export default function CheckpointExecutionPage() {
     w.document.close()
     w.focus()
     w.print()
+  }
+
+  // Traceability: load process log for a checkpoint on the current date
+  async function openTrace(cp: Checkpoint) {
+    setTraceFor(cp)
+    setTraceLoading(true)
+    setTraceLog([])
+    try {
+      const r = await api.get(`/checkpoints/${cp.checkpointId}/process-log?date=${viewDate}`)
+      setTraceLog(r.data ?? [])
+    } catch { /* non-critical */ }
+    finally { setTraceLoading(false) }
+    // Also load EM samples if not yet loaded
+    if (emSamples.length === 0) await loadEmSamples()
   }
 
   // Re-sample: generate a new EM sample for a specific checkpoint on a specific date
@@ -617,12 +636,24 @@ export default function CheckpointExecutionPage() {
                       </div>
                       {cp.category === 'Environmental' && (
                         <>
-                          <div style={{
-                            fontSize: 10, fontWeight: 700, color: '#065f46',
-                            background: '#d1fae5', padding: '1px 7px', borderRadius: 4,
-                            display: 'inline-block', marginTop: 3, border: '1px solid #6ee7b7',
-                          }}>
-                            🌿 {cp.systemName ?? 'EM'}
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 5, marginTop: 3, flexWrap: 'wrap' }}>
+                            <div style={{
+                              fontSize: 10, fontWeight: 700, color: '#065f46',
+                              background: '#d1fae5', padding: '1px 7px', borderRadius: 4,
+                              display: 'inline-block', border: '1px solid #6ee7b7',
+                            }}>
+                              🌿 {cp.systemName ?? 'EM'}
+                            </div>
+                            <button
+                              onClick={() => openTrace(cp)}
+                              title="View full traceability — readings, EM sample lifecycle"
+                              style={{
+                                fontSize: 10, fontWeight: 700, color: '#6d28d9',
+                                background: '#ede9fe', padding: '1px 7px', borderRadius: 4,
+                                border: '1px solid #c4b5fd', cursor: 'pointer',
+                              }}>
+                              🔍 Trace
+                            </button>
                           </div>
                           {cp.location && (
                             <div style={{ fontSize: 10, color: '#6b7280', marginTop: 2 }}>{cp.location}</div>
@@ -869,6 +900,135 @@ export default function CheckpointExecutionPage() {
         </Drawer>
       )}
 
+      {/* ── Traceability Drawer ───────────────────────────────────────────── */}
+      {traceFor && (
+        <Drawer
+          title={`🔍 Traceability — ${traceFor.checkpointCode}`}
+          open
+          onClose={() => { setTraceFor(null); setTraceLog([]) }}
+          blocking
+          width={540}
+        >
+          {/* Checkpoint details */}
+          <div style={{ background: '#f8fafc', borderRadius: 8, padding: '10px 14px', marginBottom: 14, fontSize: 12 }}>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '4px 16px' }}>
+              {[
+                ['System', traceFor.systemName ?? '—'],
+                ['Location', traceFor.location ?? '—'],
+                ['Category', traceFor.category],
+                ['Date', viewDate],
+              ].map(([k, v]) => (
+                <div key={k}><span style={{ color: '#9ca3af', fontWeight: 600 }}>{k}: </span><span style={{ color: '#374151' }}>{v}</span></div>
+              ))}
+            </div>
+          </div>
+
+          {/* Process execution log (readings) */}
+          <div style={{ fontWeight: 700, fontSize: 12, color: '#374151', marginBottom: 6 }}>📋 Execution Log — {viewDate}</div>
+          {traceLoading ? (
+            <div style={{ color: '#9ca3af', fontSize: 12, padding: '8px 0' }}>Loading…</div>
+          ) : traceLog.length === 0 ? (
+            <div style={{ color: '#9ca3af', fontSize: 12, padding: '8px 0' }}>No execution recorded for this date.</div>
+          ) : (
+            traceLog.map(entry => {
+              const qaStatus = traceFor.executedSlotQaStatus[entry.slotLabel]
+              return (
+                <div key={entry.slotLabel} style={{ border: '1px solid #e5e7eb', borderRadius: 8, padding: '10px 12px', marginBottom: 8, background: '#fff' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 6 }}>
+                    <span style={{ fontWeight: 700, fontSize: 12, color: '#0f172a' }}>Slot {entry.slotLabel}</span>
+                    <span style={{
+                      fontSize: 11, fontWeight: 700, padding: '1px 8px', borderRadius: 20,
+                      background: qaStatus === 'Approved' ? '#d1fae5' : qaStatus === 'Rejected' ? '#fef2f2' : '#fef9c3',
+                      color: qaStatus === 'Approved' ? '#065f46' : qaStatus === 'Rejected' ? '#991b1b' : '#92400e',
+                      border: `1px solid ${qaStatus === 'Approved' ? '#6ee7b7' : qaStatus === 'Rejected' ? '#fca5a5' : '#fde047'}`,
+                    }}>
+                      {qaStatus === 'Approved' ? '✓ QA Approved' : qaStatus === 'Rejected' ? '✗ QA Rejected' : '● QA Pending'}
+                    </span>
+                  </div>
+                  {entry.readings?.length > 0 && (
+                    <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 11 }}>
+                      <thead>
+                        <tr style={{ background: '#f8fafc' }}>
+                          <th style={{ padding: '4px 8px', textAlign: 'left', color: '#6b7280', fontWeight: 600, borderBottom: '1px solid #e5e7eb' }}>Parameter</th>
+                          <th style={{ padding: '4px 8px', textAlign: 'right', color: '#6b7280', fontWeight: 600, borderBottom: '1px solid #e5e7eb' }}>Value</th>
+                          <th style={{ padding: '4px 8px', textAlign: 'left', color: '#6b7280', fontWeight: 600, borderBottom: '1px solid #e5e7eb' }}>UoM</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {entry.readings.map((r: { parameterId: number; parameterName: string; parameterCode: string; uom: string | null; value: string }) => {
+                          const param = traceFor.parameters.find(p => p.parameterId === r.parameterId)
+                          const tier = param ? checkLimits(r.value, param) : 'none'
+                          return (
+                            <tr key={r.parameterId} style={{ borderBottom: '1px solid #f1f5f9' }}>
+                              <td style={{ padding: '4px 8px', color: '#374151' }}>{r.parameterName} <span style={{ color: '#9ca3af', fontFamily: 'monospace', fontSize: 10 }}>{r.parameterCode}</span></td>
+                              <td style={{ padding: '4px 8px', textAlign: 'right', fontWeight: 700, fontFamily: 'monospace',
+                                color: tier === 'action' ? '#dc2626' : tier === 'alert' ? '#d97706' : '#0f172a' }}>
+                                {r.value}
+                                {tier === 'action' && <span style={{ marginLeft: 4, fontSize: 10 }}>🔴</span>}
+                                {tier === 'alert'  && <span style={{ marginLeft: 4, fontSize: 10 }}>⚠</span>}
+                              </td>
+                              <td style={{ padding: '4px 8px', color: '#6b7280' }}>{r.uom ?? '—'}</td>
+                            </tr>
+                          )
+                        })}
+                      </tbody>
+                    </table>
+                  )}
+                </div>
+              )
+            })
+          )}
+
+          {/* EM Sample lifecycle for this checkpoint */}
+          {(() => {
+            const cpSamples = emSamples.filter(s => s.checkpointId === traceFor.checkpointId)
+            if (cpSamples.length === 0) return null
+            const EM_STEPS = ['Generated', 'Collected', 'Received by Lab', 'Analyzed']
+            const EM_STEP_IDX: Record<string, number> = { Scheduled: 0, Generated: 0, Collected: 1, ReceivedByLab: 2, UnderAnalysis: 3, ResultsApproved: 3 }
+            return (
+              <div style={{ marginTop: 16 }}>
+                <div style={{ fontWeight: 700, fontSize: 12, color: '#374151', marginBottom: 8 }}>🧪 EM Sample Lifecycle</div>
+                {cpSamples.map(s => {
+                  const curStep = EM_STEP_IDX[s.status] ?? 0
+                  return (
+                    <div key={s.emSampleId} style={{ border: '1px solid #e5e7eb', borderRadius: 8, padding: '10px 12px', marginBottom: 8, background: '#fff' }}>
+                      <div style={{ fontFamily: 'monospace', fontSize: 12, fontWeight: 800, color: '#0f172a', marginBottom: 8 }}>{s.sampleNumber}</div>
+                      <div style={{ display: 'flex', alignItems: 'flex-start' }}>
+                        {EM_STEPS.map((step, i) => (
+                          <div key={step} style={{ display: 'flex', alignItems: 'center', flex: 1 }}>
+                            <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', flex: 1 }}>
+                              <div style={{
+                                width: 24, height: 24, borderRadius: '50%',
+                                background: i <= curStep ? '#16a34a' : '#f3f4f6',
+                                border: `2px solid ${i <= curStep ? '#16a34a' : '#d1d5db'}`,
+                                display: 'flex', alignItems: 'center', justifyContent: 'center',
+                                fontSize: 10, color: i <= curStep ? '#fff' : '#9ca3af', fontWeight: 800,
+                              }}>
+                                {i <= curStep ? '✓' : i + 1}
+                              </div>
+                              <div style={{ fontSize: 9, color: i <= curStep ? '#16a34a' : '#9ca3af', marginTop: 3, textAlign: 'center', lineHeight: 1.2 }}>{step}</div>
+                            </div>
+                            {i < EM_STEPS.length - 1 && (
+                              <div style={{ height: 2, flex: 0.5, background: i < curStep ? '#16a34a' : '#e5e7eb', marginBottom: 14, minWidth: 8 }} />
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                      {s.collectedAt && <div style={{ fontSize: 11, color: '#6b7280', marginTop: 4 }}>Collected: {new Date(s.collectedAt).toLocaleString('en-GB')}{s.collectedBy ? ` by ${s.collectedBy}` : ''}</div>}
+                      {s.resultStatus && (
+                        <div style={{ fontSize: 11, fontWeight: 700, marginTop: 3, color: s.resultStatus === 'ActionExceeded' ? '#dc2626' : s.resultStatus === 'AlertExceeded' ? '#d97706' : '#065f46' }}>
+                          Result: {s.resultStatus}
+                        </div>
+                      )}
+                    </div>
+                  )
+                })}
+              </div>
+            )
+          })()}
+        </Drawer>
+      )}
+
       {/* ── Barcode Label Print Modal ─────────────────────────────────────── */}
       {showBarcodeModal && generatedSamples.length > 0 && (
         <div style={{
@@ -978,12 +1138,39 @@ export default function CheckpointExecutionPage() {
                 const isExpired = new Date(s.expiresAt) < new Date() && s.status === 'Scheduled'
                 const canTransition = s.status === 'Scheduled' || s.status === 'Collected'
                 const nextLabel = s.status === 'Scheduled' ? '→ Mark Collected' : s.status === 'Collected' ? '→ Received by Lab' : null
+                const EM_STEPS = ['Generated', 'Collected', 'Received by Lab', 'Analyzed']
+                const EM_STEP_IDX: Record<string, number> = { Scheduled: 0, Generated: 0, Collected: 1, ReceivedByLab: 2, UnderAnalysis: 3, ResultsApproved: 3 }
+                const curStep = EM_STEP_IDX[s.status] ?? 0
                 return (
                   <div key={s.emSampleId} style={{
                     border: `1.5px solid ${isExpired ? '#fca5a5' : s.status === 'ResultsApproved' ? '#6ee7b7' : '#e5e7eb'}`,
                     background: isExpired ? '#fef2f2' : s.status === 'ResultsApproved' ? '#f0fdf4' : '#fff',
                     borderRadius: 10, padding: '12px 14px',
                   }}>
+                    {/* EM Lifecycle Stepper */}
+                    <div style={{ display: 'flex', alignItems: 'flex-start', gap: 0, marginBottom: 10 }}>
+                      {EM_STEPS.map((step, i) => (
+                        <div key={step} style={{ display: 'flex', alignItems: 'center', flex: 1 }}>
+                          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', flex: 1 }}>
+                            <div style={{
+                              width: 22, height: 22, borderRadius: '50%',
+                              background: i <= curStep ? '#16a34a' : '#f3f4f6',
+                              border: `2px solid ${i <= curStep ? '#16a34a' : '#d1d5db'}`,
+                              display: 'flex', alignItems: 'center', justifyContent: 'center',
+                              fontSize: 10, color: i <= curStep ? '#fff' : '#9ca3af', fontWeight: 800,
+                            }}>
+                              {i <= curStep ? '✓' : i + 1}
+                            </div>
+                            <div style={{ fontSize: 9, color: i <= curStep ? '#16a34a' : '#9ca3af', marginTop: 3, textAlign: 'center', lineHeight: 1.2 }}>
+                              {step}
+                            </div>
+                          </div>
+                          {i < EM_STEPS.length - 1 && (
+                            <div style={{ height: 2, flex: 0.4, background: i < curStep ? '#16a34a' : '#e5e7eb', marginBottom: 14, minWidth: 8 }} />
+                          )}
+                        </div>
+                      ))}
+                    </div>
                     <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 8 }}>
                       <div style={{ flex: 1 }}>
                         <div style={{ fontFamily: 'monospace', fontSize: 13, fontWeight: 800, color: '#0f172a' }}>
