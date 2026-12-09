@@ -680,26 +680,44 @@ export default function CheckpointExecutionPage() {
                       const isDone = state === 'done' || state === 'done-alert' || state === 'done-action'
                       const qaStatus = cp.executedSlotQaStatus[slot]
                       const qaClickable = isReviewer && isDone && qaStatus !== 'Approved'
-                      const execClickable = cfg.clickable && !isDone
+                      // For Environmental checkpoints, block execution until sample is ReceivedByLab or later
+                      const EM_RECEIVED_STATUSES = ['ReceivedByLab', 'UnderAnalysis', 'ResultsApproved']
+                      const emSampleForSlot = cp.category === 'Environmental'
+                        ? emSamples.find(s => s.checkpointId === cp.checkpointId && s.slotLabel === slot)
+                        : undefined
+                      const emBlocked = cp.category === 'Environmental' && emSampleForSlot != null && !EM_RECEIVED_STATUSES.includes(emSampleForSlot.status)
+                      const execClickable = cfg.clickable && !isDone && !emBlocked
                       const isClickable = qaClickable || execClickable
                       return (
                         <td key={slot} style={{ padding: '6px 4px', textAlign: 'center' }}>
                           <button
                             onClick={qaClickable ? () => openQaReview(cp, slot) : (execClickable ? () => openExecute(cp, slot) : undefined)}
                             disabled={!isClickable}
-                            title={qaClickable ? `QA Review ${cp.checkpointCode} @ ${slot}` : (execClickable ? `Record ${cp.checkpointCode} @ ${slot}` : undefined)}
+                            title={
+                              emBlocked
+                                ? `Sample not yet received by lab (${emSampleForSlot?.status}) — receive it first`
+                                : qaClickable ? `QA Review ${cp.checkpointCode} @ ${slot}`
+                                : execClickable ? `Record ${cp.checkpointCode} @ ${slot}`
+                                : undefined
+                            }
                             style={{
                               padding: '6px 8px', borderRadius: 8, minWidth: 78,
-                              border: `1.5px solid ${cfg.border}`,
-                              background: cfg.bg, color: cfg.color,
+                              border: `1.5px solid ${emBlocked ? '#fcd34d' : cfg.border}`,
+                              background: emBlocked ? '#fffbeb' : cfg.bg,
+                              color: emBlocked ? '#92400e' : cfg.color,
                               fontSize: 11, fontWeight: 700,
                               cursor: isClickable ? 'pointer' : 'default',
                               opacity: state === 'upcoming' ? 0.55 : 1,
                               transition: 'opacity 0.1s',
                               fontFamily: 'inherit',
                             }}>
-                            <div>{cfg.label}</div>
-                            {isDone && qaStatus && (
+                            <div>{emBlocked ? '🔒 Pending' : cfg.label}</div>
+                            {emBlocked && (
+                              <div style={{ fontSize: 9, fontWeight: 700, marginTop: 2, color: '#b45309' }}>
+                                {emSampleForSlot?.status === 'Collected' ? 'In Transit' : 'Not Collected'}
+                              </div>
+                            )}
+                            {!emBlocked && isDone && qaStatus && (
                               <div style={{
                                 fontSize: 9, fontWeight: 700, marginTop: 2,
                                 color: qaStatus === 'Approved' ? '#065f46' : qaStatus === 'Rejected' ? '#991b1b' : '#6b7280',
