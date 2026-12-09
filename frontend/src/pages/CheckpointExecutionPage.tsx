@@ -922,7 +922,6 @@ export default function CheckpointExecutionPage() {
       {traceFor && (
         <Drawer
           title={`🔍 Traceability — ${traceFor.checkpointCode}`}
-          open
           onClose={() => { setTraceFor(null); setTraceLog([]) }}
           blocking
           width={540}
