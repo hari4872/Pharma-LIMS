@@ -191,6 +191,10 @@ export default function CheckpointExecutionPage() {
   // Re-sample state
   const [resampleLoading, setResampleLoading] = useState<string | null>(null)
 
+  // Schedule view state
+  const [showSchedule, setShowSchedule] = useState(false)
+  const [scheduleRange, setScheduleRange] = useState<30 | 60 | 90>(90)
+
   // Traceability drawer state
   const [traceFor, setTraceFor]       = useState<Checkpoint | null>(null)
   const [traceLog, setTraceLog]       = useState<{ slotLabel: string; readings: { parameterId: number; parameterName: string; parameterCode: string; uom: string | null; value: string }[] }[]>([])
@@ -381,6 +385,88 @@ export default function CheckpointExecutionPage() {
     w.print()
   }
 
+  // ── PDF detailed report ───────────────────────────────────────────────────
+  function printDetailedReport(cps: Checkpoint[], date: string, samples: EmSampleDto[]) {
+    const STATUS_COLOR: Record<string, string> = {
+      Approved: '#065f46', Rejected: '#991b1b', Pending: '#92400e',
+    }
+    const BREACH_COLOR: Record<string, string> = { action: '#dc2626', alert: '#d97706' }
+    const rows = cps.map(cp => {
+      const slotEntries = Object.keys({ ...Object.fromEntries(cp.executedTodaySlots.map(s => [s, true])) })
+      const allSlots = Array.from(new Set([...cp.executedTodaySlots]))
+      const cpSamples = samples.filter(s => s.checkpointId === cp.checkpointId)
+      return `
+        <div class="cp-block">
+          <div class="cp-header">
+            <span class="cp-code">${cp.checkpointCode}</span>
+            <span class="cp-cat">${cp.category}</span>
+            ${cp.systemName ? `<span class="cp-sys">🌿 ${cp.systemName}</span>` : ''}
+            ${cp.location ? `<span class="cp-loc">📍 ${cp.location}</span>` : ''}
+          </div>
+          <table class="params-table">
+            <thead><tr><th>Parameter</th><th>Code</th><th>Spec Min</th><th>Spec Max</th><th>Alert Min</th><th>Alert Max</th><th>UoM</th></tr></thead>
+            <tbody>
+              ${cp.parameters.map(p => `<tr>
+                <td>${p.parameterName}</td><td class="mono">${p.parameterCode}</td>
+                <td class="num">${p.specMin ?? '—'}</td><td class="num">${p.specMax ?? '—'}</td>
+                <td class="num">${p.alertMin ?? '—'}</td><td class="num">${p.alertMax ?? '—'}</td>
+                <td>${p.uom ?? '—'}</td>
+              </tr>`).join('')}
+            </tbody>
+          </table>
+          ${allSlots.length > 0 ? `
+          <table class="slots-table">
+            <thead><tr><th>Slot</th><th>Status</th><th>Breach</th><th>QA Status</th>${cpSamples.length > 0 ? '<th>EM Sample</th>' : ''}</tr></thead>
+            <tbody>
+              ${allSlots.map(slot => {
+                const qaStatus = cp.executedSlotQaStatus[slot] ?? 'Pending'
+                const breach = cp.executedSlotBreaches[slot]
+                const sample = cpSamples.find(s => s.slotLabel === slot)
+                return `<tr>
+                  <td class="mono">${slot}</td>
+                  <td class="done">✓ Recorded</td>
+                  <td style="color:${breach ? BREACH_COLOR[breach] : '#15803d'};font-weight:700">${breach ? (breach === 'action' ? '🔴 Action Limit' : '⚠ Alert Limit') : '✓ Within Limits'}</td>
+                  <td style="color:${STATUS_COLOR[qaStatus] ?? '#6b7280'};font-weight:700">${qaStatus === 'Approved' ? '✓ Approved' : qaStatus === 'Rejected' ? '✗ Rejected' : '● Pending'}</td>
+                  ${cpSamples.length > 0 ? `<td class="mono">${sample ? `${sample.sampleNumber} (${sample.status})` : '—'}</td>` : ''}
+                </tr>`
+              }).join('')}
+            </tbody>
+          </table>` : '<p class="no-data">No slots recorded for this date.</p>'}
+        </div>`
+    }).join('')
+
+    const html = `<!DOCTYPE html><html><head><title>Checkpoint Report — ${date}</title>
+    <style>
+      body { font-family: Arial, sans-serif; font-size: 12px; color: #111; padding: 24px; }
+      h1 { font-size: 18px; margin: 0 0 4px; } .subtitle { color: #6b7280; font-size: 12px; margin-bottom: 20px; }
+      .cp-block { border: 1px solid #e5e7eb; border-radius: 8px; padding: 12px 16px; margin-bottom: 16px; page-break-inside: avoid; }
+      .cp-header { display: flex; gap: 10px; align-items: center; margin-bottom: 8px; flex-wrap: wrap; }
+      .cp-code { font-weight: 800; font-size: 13px; }
+      .cp-cat { background: #eff6ff; color: #1d4ed8; padding: 1px 7px; border-radius: 4px; font-size: 10px; font-weight: 700; }
+      .cp-sys { background: #d1fae5; color: #065f46; padding: 1px 7px; border-radius: 4px; font-size: 10px; font-weight: 700; }
+      .cp-loc { color: #6b7280; font-size: 11px; }
+      table { width: 100%; border-collapse: collapse; margin-bottom: 8px; font-size: 11px; }
+      th { background: #f8fafc; padding: 5px 8px; text-align: left; color: #6b7280; font-weight: 600; border-bottom: 1px solid #e5e7eb; }
+      td { padding: 5px 8px; border-bottom: 1px solid #f1f5f9; }
+      .mono { font-family: monospace; } .num { text-align: right; } .done { color: #15803d; font-weight: 700; }
+      .no-data { color: #9ca3af; font-style: italic; font-size: 11px; margin: 4px 0; }
+      .summary { display: flex; gap: 16px; margin-bottom: 20px; }
+      .stat { text-align: center; padding: 8px 16px; border-radius: 8px; }
+      @media print { body { padding: 12px; } }
+    </style></head><body>
+    <h1>Checkpoint Execution Report</h1>
+    <div class="subtitle">Date: <strong>${date}</strong> &nbsp;|&nbsp; Generated: ${new Date().toLocaleString('en-GB')} &nbsp;|&nbsp; Checkpoints: ${cps.length}</div>
+    ${rows}
+    </body></html>`
+
+    const win = window.open('', '_blank', 'width=960,height=750')
+    if (!win) return
+    win.document.write(html)
+    win.document.close()
+    win.focus()
+    setTimeout(() => win.print(), 600)
+  }
+
   // Traceability: load process log for a checkpoint on the current date
   async function openTrace(cp: Checkpoint) {
     setTraceFor(cp)
@@ -550,8 +636,8 @@ export default function CheckpointExecutionPage() {
             🧪 EM Samples
           </button>
           <button
-            onClick={() => window.print()}
-            title="Print / Save as PDF"
+            onClick={() => printDetailedReport(checkpoints, viewDate, emSamples)}
+            title="Generate detailed PDF report with readings, QA status and breaches"
             style={{
               padding: '7px 14px', borderRadius: 8, border: '1.5px solid #6b7280',
               background: '#f9fafb', color: '#374151',
@@ -559,6 +645,17 @@ export default function CheckpointExecutionPage() {
               display: 'flex', alignItems: 'center', gap: 5,
             }}>
             🖨 PDF
+          </button>
+          <button
+            onClick={() => setShowSchedule(true)}
+            title="View upcoming checkpoint schedule for next 3 months"
+            style={{
+              padding: '7px 14px', borderRadius: 8, border: '1.5px solid #7c3aed',
+              background: '#f5f3ff', color: '#5b21b6',
+              fontSize: 12, fontWeight: 700, cursor: 'pointer',
+              display: 'flex', alignItems: 'center', gap: 5,
+            }}>
+            📅 Schedule
           </button>
         </div>
 
@@ -1042,6 +1139,113 @@ export default function CheckpointExecutionPage() {
                 })}
               </div>
             )
+          })()}
+        </Drawer>
+      )}
+
+      {/* ── 3-Month Schedule Drawer ───────────────────────────────────────── */}
+      {showSchedule && (
+        <Drawer
+          title="📅 Upcoming Checkpoint Schedule"
+          onClose={() => setShowSchedule(false)}
+          width={560}
+        >
+          {/* Range selector */}
+          <div style={{ display: 'flex', gap: 8, marginBottom: 16 }}>
+            {([30, 60, 90] as const).map(d => (
+              <button key={d} onClick={() => setScheduleRange(d)} style={{
+                padding: '5px 14px', borderRadius: 7, fontWeight: 700, fontSize: 12, cursor: 'pointer',
+                border: `1.5px solid ${scheduleRange === d ? '#7c3aed' : '#d1d5db'}`,
+                background: scheduleRange === d ? '#f5f3ff' : '#fff',
+                color: scheduleRange === d ? '#5b21b6' : '#374151',
+              }}>
+                {d} days
+              </button>
+            ))}
+          </div>
+
+          {/* Schedule list */}
+          {(() => {
+            const today = new Date()
+            const upcoming: { date: string; cps: Checkpoint[] }[] = []
+            for (let i = 0; i < scheduleRange; i++) {
+              const d = new Date(today)
+              d.setDate(today.getDate() + i)
+              const dateStr = d.toISOString().split('T')[0]
+              const dow = d.getDay() // 0=Sun,1=Mon…6=Sat
+              const dayOfMonth = d.getDate()
+
+              const due = checkpoints.filter(cp => {
+                if (!cp.isActive) return false
+                if (cp.triggerMode === 'Daily') return true
+                if (cp.triggerMode === 'Weekly') {
+                  // timeSlots might store the day-of-week pattern; fall back to Mon (1)
+                  const slot = cp.timeSlots ?? ''
+                  const dayMatch = slot.match(/day[_\-]?(\d)/i)
+                  const targetDow = dayMatch ? parseInt(dayMatch[1]) : 1
+                  return dow === targetDow
+                }
+                if (cp.triggerMode === 'Monthly') {
+                  return dayOfMonth === 1
+                }
+                if (cp.triggerMode === 'Shift' && cp.shiftIntervalHrs) {
+                  // Show every day for shift-based
+                  return true
+                }
+                // TimeSlot / other — show every day
+                return true
+              })
+              if (due.length > 0) upcoming.push({ date: dateStr, cps: due })
+            }
+
+            if (upcoming.length === 0) return (
+              <div style={{ color: '#9ca3af', fontSize: 13 }}>No scheduled checkpoints found for the next {scheduleRange} days.</div>
+            )
+
+            // Group by week
+            let lastWeek = ''
+            return upcoming.map(({ date, cps: due }) => {
+              const d = new Date(date)
+              const weekStart = new Date(d)
+              weekStart.setDate(d.getDate() - d.getDay())
+              const weekLabel = `Week of ${weekStart.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}`
+              const showWeek = weekLabel !== lastWeek
+              lastWeek = weekLabel
+              const isToday = date === todayStr
+              const isPast = date < todayStr
+              return (
+                <div key={date}>
+                  {showWeek && (
+                    <div style={{ fontSize: 10, fontWeight: 700, color: '#9ca3af', textTransform: 'uppercase', letterSpacing: 1, margin: '12px 0 6px' }}>
+                      {weekLabel}
+                    </div>
+                  )}
+                  <div style={{
+                    border: `1px solid ${isToday ? '#c4b5fd' : '#e5e7eb'}`,
+                    background: isToday ? '#faf5ff' : isPast ? '#f9fafb' : '#fff',
+                    borderRadius: 8, padding: '8px 12px', marginBottom: 6,
+                  }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 4 }}>
+                      <span style={{ fontWeight: 800, fontSize: 12, color: isToday ? '#5b21b6' : isPast ? '#9ca3af' : '#0f172a' }}>
+                        {d.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' })}
+                        {isToday && <span style={{ marginLeft: 6, background: '#7c3aed', color: '#fff', fontSize: 9, fontWeight: 700, padding: '1px 6px', borderRadius: 10 }}>TODAY</span>}
+                      </span>
+                      <span style={{ fontSize: 11, color: '#6b7280' }}>{due.length} checkpoint{due.length !== 1 ? 's' : ''}</span>
+                    </div>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+                      {due.map(cp => (
+                        <div key={cp.checkpointId} style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11 }}>
+                          <span style={{ fontFamily: 'monospace', fontWeight: 700, color: '#374151' }}>{cp.checkpointCode}</span>
+                          {cp.systemName && <span style={{ color: '#065f46', background: '#d1fae5', padding: '0 5px', borderRadius: 3, fontSize: 10, fontWeight: 700 }}>{cp.systemName}</span>}
+                          {cp.location && <span style={{ color: '#6b7280' }}>{cp.location}</span>}
+                          <span style={{ marginLeft: 'auto', color: '#9ca3af', fontSize: 10 }}>{cp.triggerMode}</span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              )
+            })
           })()}
         </Drawer>
       )}
