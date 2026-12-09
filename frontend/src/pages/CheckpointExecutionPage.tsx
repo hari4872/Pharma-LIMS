@@ -1234,6 +1234,19 @@ export default function CheckpointExecutionPage() {
                             {emStatusSaving === s.emSampleId ? '…' : nextLabel}
                           </button>
                         )}
+                        {/* Print barcode label — available once sample is received by lab */}
+                        {['ReceivedByLab', 'UnderAnalysis', 'ResultsApproved'].includes(s.status) && (
+                          <button
+                            onClick={() => { setGeneratedSamples([s]); setShowBarcodeModal(true) }}
+                            title="Print barcode label for this sample"
+                            style={{
+                              padding: '5px 10px', borderRadius: 7, border: '1px solid #c4b5fd',
+                              background: '#ede9fe', color: '#6d28d9', fontSize: 11, fontWeight: 700,
+                              cursor: 'pointer', whiteSpace: 'nowrap',
+                            }}>
+                            🏷 Label
+                          </button>
+                        )}
                       </div>
                     </div>
                     {s.collectedBy && (
